@@ -14,11 +14,14 @@ export default defineContentScript({
   world: 'MAIN',
 
   main() {
-    const notify = (target: EventTarget, type: string) => {
-      target.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true }));
+    const notify = (target: EventTarget, type: string, detail?: number) => {
+      target.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true, detail }));
     };
     const sheetChanged = (sheet: CSSStyleSheet | null | undefined) => {
-      if (sheet) notify(sheet.ownerNode ?? document, 'sombre:sheet');
+      if (!sheet) return;
+      if (sheet.ownerNode) notify(sheet.ownerNode, 'sombre:sheet');
+      // A constructed sheet has no node: the engine finds it by its position (-1: in shadow roots only).
+      else notify(document, 'sombre:sheet', document.adoptedStyleSheets.indexOf(sheet));
     };
 
     /** Call `after` once the original method returned; keeps the original's name and arity. */
@@ -52,6 +55,17 @@ export default defineContentScript({
     });
     for (const name of ['insertRule', 'deleteRule']) {
       hook(CSSGroupingRule.prototype, name, (rule) => sheetChanged(rule.parentStyleSheet));
+    }
+    const disabled = Object.getOwnPropertyDescriptor(StyleSheet.prototype, 'disabled');
+    if (disabled?.set) {
+      const { set } = disabled;
+      Object.defineProperty(StyleSheet.prototype, 'disabled', {
+        ...disabled,
+        set(this: StyleSheet, value: boolean) {
+          set.call(this, value);
+          if (this instanceof CSSStyleSheet) sheetChanged(this);
+        },
+      });
     }
     hook(Element.prototype, 'attachShadow', (host) => notify(host, 'sombre:shadow'));
 

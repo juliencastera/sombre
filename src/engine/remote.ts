@@ -30,8 +30,11 @@ async function generateRemote(url: string, options: GenerateOptions, depth: numb
     for (const [, , href, condition] of text.matchAll(IMPORT_RULE)) {
       const absolute = new URL(href!, url).href;
       const body = await generateRemote(absolute, options, depth + 1).catch(() => '');
+      if (!body) continue;
+      const layer = /^\s*layer(?:\(([^)]*)\))?/i.exec(condition!);
       const media = condition!.replace(/\b(?:layer|supports)\([^)]*\)|\blayer\b/g, '').trim();
-      imports += media && body ? `@media ${media}{${body}}` : body;
+      const layered = layer ? `@layer ${layer[1] ?? ''}{${body}}` : body;
+      imports += media ? `@media ${media}{${layered}}` : layered;
     }
   }
   const sheet = new CSSStyleSheet();

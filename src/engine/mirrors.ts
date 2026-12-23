@@ -1,4 +1,4 @@
-import { artMode, generateRules, type GenerateOptions } from './generate.ts';
+import { artMode, generateRule, generateRules, type GenerateOptions } from './generate.ts';
 import { RemoteSheets } from './remote.ts';
 
 interface Entry {
@@ -11,6 +11,45 @@ interface Entry {
   epoch: number;
   /** Store generation at generation (see `invalidateAll`). */
   generation: number;
+  media: string;
+  /** Mirror of each rule, kept once the sheet has changed (CSS-in-JS adds rules one by one). */
+  parts: Parts | null;
+}
+
+/** Rules whose mirror also depends on something else: an import's loading, the page's elements (computedBackground). */
+const VOLATILE_RULE = /^@import|background[^;]*var\(/;
+
+interface Parts {
+  /** By source text. */
+  known: Map<string, string>;
+  /** By rule object, for rules nothing can be added to: serializing thousands of rules on every change is slow. */
+  simple: Map<CSSRule, string>;
+}
+
+/** Rules whose content scripts edit in place (theme variables), so their text is read again. */
+const EDITED_RULE = /:root|\bhtml\b|\bbody\b/;
+
+const isSimple = (rule: CSSRule) => rule instanceof CSSStyleRule && !rule.cssRules.length && !EDITED_RULE.test(rule.selectorText);
+
+/** Like generateRules, for a sheet that changes again and again: only rules not in `known` are generated. */
+function regenerate(rules: CSSRuleList, options: GenerateOptions, previous: Parts | null): { css: string; parts: Parts } {
+  const parts: Parts = { known: new Map(), simple: new Map() };
+  let css = '';
+  for (const rule of rules) {
+    const same = previous?.simple.get(rule);
+    if (same !== undefined) {
+      css += same;
+      parts.simple.set(rule, same);
+      continue;
+    }
+    const source = rule.cssText;
+    const part = previous?.known.get(source) ?? generateRule(rule, options);
+    css += part;
+    if (VOLATILE_RULE.test(source)) continue;
+    if (isSimple(rule)) parts.simple.set(rule, part);
+    else parts.known.set(source, part);
+  }
+  return { css, parts };
 }
 
 /**
@@ -59,7 +98,8 @@ export class MirrorStore {
 
   /** A new Sombre-owned sheet, enabled or disabled like all the others. */
   create(css = ''): CSSStyleSheet {
-    const sheet = new CSSStyleSheet();
+    // Prints keep the page's own colors.
+    const sheet = new CSSStyleSheet({ media: 'screen' });
     if (css) sheet.replaceSync(css);
     sheet.disabled = this.#disabled;
     this.#ours.add(sheet);
@@ -137,6 +177,17 @@ export class MirrorStore {
     return this.#remote.settled();
   }
 
+  /** Replace a mirror's content; rules added at the end are inserted without parsing the others again. */
+  #write(sheet: CSSStyleSheet, previous: string, css: string): void {
+    if (!previous || !css.startsWith(previous)) {
+      sheet.replaceSync(css);
+      return;
+    }
+    const added = new CSSStyleSheet();
+    added.replaceSync(css.slice(previous.length));
+    for (const rule of added.cssRules) sheet.insertRule(rule.cssText, sheet.cssRules.length);
+  }
+
   /** The up-to-date mirror of `source`, or null when it has no color rules. */
   mirrorOf(source: CSSStyleSheet): CSSStyleSheet | null {
     if (source.disabled) return null;
@@ -149,31 +200,41 @@ export class MirrorStore {
     }
     const constructed = !source.ownerNode && !source.href;
     const count = rules?.length ?? -1;
+    const media = source.media?.mediaText ?? '';
     const fresh =
       entry &&
       !entry.dirty &&
       entry.count === count &&
+      entry.media === media &&
       entry.generation === this.#generation &&
       (!(constructed || !rules) || entry.epoch === this.#epoch);
     if (fresh) return entry.css ? entry.sheet : null;
 
-    const media = source.media?.mediaText;
-    let css = rules
-      ? generateRules(rules, {
-          ...this.#options,
-          baseUrl: source.href,
-          art: source.ownerNode instanceof SVGStyleElement ? artMode(rules) : undefined,
-        })
-      : source.href
-        ? (this.#remote.get(source.href) ?? '')
-        : '';
+    let css = '';
+    let parts: Entry['parts'] = null;
+    if (rules) {
+      const svg = source.ownerNode instanceof SVGStyleElement;
+      const options = { ...this.#options, baseUrl: source.href, art: svg ? artMode(rules) : undefined };
+      // An SVG's rules depend on each other (artMode): always generated together.
+      if (entry && !svg && entry.generation === this.#generation) ({ css, parts } = regenerate(rules, options, entry.parts));
+      else css = generateRules(rules, options);
+    } else if (source.href) css = this.#remote.get(source.href) ?? '';
     if (media && css) css = `@media ${media}{${css}}`;
     // Fixes target the document; a :root scope would match nothing inside shadow trees.
     if (!(source.ownerNode?.getRootNode() instanceof ShadowRoot)) css = this.wrap(css);
 
     const sheet = entry?.sheet ?? this.create();
-    if (entry?.css !== css) sheet.replaceSync(css);
-    this.#entries.set(source, { sheet, css, count, dirty: false, epoch: this.#epoch, generation: this.#generation });
+    if (entry?.css !== css) this.#write(sheet, entry?.css ?? '', css);
+    this.#entries.set(source, {
+      sheet,
+      css,
+      count,
+      dirty: false,
+      epoch: this.#epoch,
+      generation: this.#generation,
+      media,
+      parts,
+    });
     return css ? sheet : null;
   }
 }
