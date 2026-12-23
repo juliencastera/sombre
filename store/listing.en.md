@@ -30,7 +30,7 @@ RESPECTS SITES THAT ALREADY HAVE A DARK THEME
 When a site ships its own dark mode, Sombre detects it, turns it on when it can, and only darkens what stays light.
 
 ONE CLICK PER SITE
-From the toolbar: follow your default, always dark, or never on this site. Alt+Shift+D toggles the current site.
+From the toolbar: follow your default, always dark, or never on this site. Alt+Shift+S toggles the current site.
 
 FIX ANY ELEMENT
 Something looks wrong? Pick it on the page and keep it original, invert it or force it dark. Fixes are remembered for the site and can be exported. A shared, signed list of fixes for popular sites is updated daily.

@@ -107,7 +107,7 @@ test('the options page changes global settings', async ({ openOptions, settings 
   await options.getByRole('radiogroup', { name: 'Default for all sites' }).getByRole('radio', { name: 'Light' }).click();
   await options.getByRole('radiogroup', { name: 'Contrast' }).getByRole('radio', { name: 'Soft' }).click();
   await expect.poll(settings).toMatchObject({ mode: 'light', contrast: 'soft' });
-  await expect(options.getByTestId('shortcut')).toHaveText('Alt+Shift+D');
+  await expect(options.getByTestId('shortcut')).toHaveText('Alt+Shift+S');
 });
 
 test('the schedule turns sites dark during its hours only', async ({ context, openOptions, openPopup, settings }) => {
@@ -166,7 +166,7 @@ test('the welcome page explains the button, the shortcut and fixes', async ({ co
   await welcome.goto(`chrome-extension://${extensionId}/welcome.html`);
   await expect(welcome.getByRole('heading', { level: 1 })).toHaveText('Sombre is ready');
   await expect(welcome.getByRole('listitem')).toHaveCount(3);
-  await expect(welcome.getByText('Or press Alt+Shift+D to switch it.')).toBeVisible();
+  await expect(welcome.getByText('Or press Alt+Shift+S to switch it.')).toBeVisible();
 });
 
 test('the popup asks for a review once, after two weeks', async ({ context, worker, openPopup }) => {

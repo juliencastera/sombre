@@ -17,7 +17,7 @@ export default defineConfig({
     host_permissions: ['<all_urls>'],
     commands: {
       'toggle-site': {
-        suggested_key: { default: 'Alt+Shift+D' },
+        suggested_key: { default: 'Alt+Shift+S' },
         description: '__MSG_commandToggleSite__',
       },
     },
