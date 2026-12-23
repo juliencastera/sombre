@@ -108,6 +108,8 @@ function mapLightness(l: number, role: Role): number {
     case 'shadow':
       return l < 0.5 ? l : l * 0.2;
     case 'invert':
+      // A mid-grey shape (Google's #757575 icons) already shows on dark, and white text shows on it.
+      if (l >= 0.5 && l < 0.75) return Math.max(l, 0.6);
       return l >= 0.5 ? mapLightness(l, 'bg') : mapLightness(l, 'fg');
   }
 }
@@ -196,4 +198,42 @@ function transform(color: Rgba, role: Role): Rgba | null {
     ...oklchToRgb({ l: mapLightness(l, role), ...(tint ? { c: tint, h: tone.h } : { c: mapChroma(l, c, role), h }) }),
     a: color.a,
   };
+}
+
+/** 1 when `a` > `b`, else 0, in CSS math. */
+const above = (a: string, b: string | number) => `clamp(0,(${a} - ${b})*1000,1)`;
+const choose = (test: string, yes: string, no: string) => `(${test}*(${yes}) + (1 - ${test})*(${no}))`;
+
+/**
+ * transform() written in CSS, for a color only the browser can compute because it is put
+ * together from variables: `hsl(var(--h) var(--s) var(--l))`, `rgb(from var(--c) r g b)`,
+ * `oklch(var(--b1))` (daisyUI). Same curves, without the tone's hue nor the overlay case.
+ */
+export function dynamicColor(source: string, role: Role): string {
+  const n = (v: number) => String(Math.round(v * 1000) / 1000);
+  const light = above('l', 0.5);
+  if (role === 'invert') return source;
+  let lightness: string;
+  let chroma = `c*${CHROMA_SCALE[role]}`;
+  if (role === 'fg' || role === 'art') {
+    const { top, slope, floor } = TEXT_CURVES[level];
+    lightness = choose(
+      above('l', 0.75),
+      `max(l,${floor})`,
+      preserveDark ? choose(light, 'l', `${top} - l*${slope}`) : `${top} - l*${slope}`,
+    );
+  } else if (role === 'shadow') {
+    lightness = choose(light, 'l*.2', 'l');
+  } else {
+    const surface = role === 'bg' ? `${n(tone.page)} + .22*pow(max(0,1 - l)*2,.75)` : `${n(tone.page + 0.08)} + max(0,1 - l)*.4`;
+    const dark = preserveDark ? 'l' : role === 'bg' ? `max(0,${n(tone.page - 0.08)} + l*.16)` : '.55 - l*.4';
+    const accent = `(${above('c', ACCENT_MIN_CHROMA)}*${above(String(ACCENT_PASTEL_L), 'l')})`;
+    lightness = choose(
+      accent,
+      preserveDark ? choose(light, `min(l,${ACCENT_MAX_L})`, 'l') : `min(l,${ACCENT_MAX_L})`,
+      choose(light, surface, dark),
+    );
+    chroma = choose(accent, 'c*.9', `min(c,${TINT_MAX_CHROMA})`);
+  }
+  return `oklch(from ${source} calc(${lightness}) calc(${chroma}) h)`;
 }

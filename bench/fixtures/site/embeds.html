@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Fixture — every way to embed a document</title>
+    <link rel="stylesheet" href="common.css" />
+    <style>
+      iframe,
+      object,
+      embed {
+        width: 100%;
+        height: 90px;
+        border: 1px solid #ddd;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="site"><span class="logo">Embeds</span></header>
+    <main>
+      <iframe name="same-origin" src="frame-content.html"></iframe>
+      <iframe name="cross-origin" src="https://cdn.sombre-assets.dev/frame-content.html"></iframe>
+      <iframe name="nested" src="https://cdn.sombre-assets.dev/relay-frame.html"></iframe>
+      <iframe name="sandboxed" sandbox="allow-scripts" src="https://cdn.sombre-assets.dev/frame-content.html"></iframe>
+      <iframe name="no-referrer" referrerpolicy="no-referrer" src="https://cdn.sombre-assets.dev/frame-content.html"></iframe>
+      <iframe name="srcdoc" srcdoc="<body style='background:#fff;color:#222'>Inline document</body>"></iframe>
+      <iframe name="sandboxed-srcdoc" sandbox srcdoc="<body style='background:#fff;color:#222'>Sandboxed</body>"></iframe>
+      <iframe name="data" src="data:text/html,<body style='background:white;color:black'>Data document</body>"></iframe>
+      <iframe name="written"></iframe>
+      <iframe name="blob"></iframe>
+      <object name="object" type="text/html" data="https://cdn.sombre-assets.dev/frame-content.html"></object>
+      <embed name="embed" type="text/html" src="https://cdn.sombre-assets.dev/frame-content.html" />
+    </main>
+    <script>
+      const html = '<body style="background:#fff;color:#222">Written document</body>';
+      const written = document.querySelector('[name=written]').contentDocument;
+      written.open();
+      written.write(html);
+      written.close();
+      document.querySelector('[name=blob]').src = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    </script>
+  </body>
+</html>

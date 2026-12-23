@@ -120,6 +120,25 @@ export function resolveEffective(settings: Settings, hostname: string, osDark: b
   return osDark ? { on: true, reason: 'auto-dark' } : { on: false, reason: 'auto-light' };
 }
 
+/**
+ * State of a document of `hostname` embedded in a page of `pageHost`: it follows the page,
+ * so that turning Sombre off on a site turns it off in everything the site embeds. In a
+ * dark page, an embedded site the user never wants darkened still stays as it is.
+ */
+export function resolveEmbedded(
+  settings: Settings,
+  hostname: string,
+  pageHost: string,
+  osDark: boolean,
+  now = new Date(),
+): Effective {
+  const page = resolveEffective(settings, pageHost, osDark, now);
+  if (!page.on) return page;
+  const own = resolveEffective(settings, hostname, osDark, now);
+  // `site-dark` also means "do not defer to the site's native theme": that exception is each site's own.
+  return own.on || own.reason === 'site-never' ? own : { on: true, reason: 'mode-dark' };
+}
+
 /** Whether the global default (ignoring site exceptions) is dark. */
 export function defaultIsOn(settings: Settings, osDark: boolean): boolean {
   if (settings.schedule.enabled) return inSchedule(settings.schedule);

@@ -17,6 +17,7 @@ import {
   normalizeNative,
   normalizeSettings,
   resolveEffective,
+  resolveEmbedded,
   SETTINGS_KEY,
   siteKey,
   toggleSite,
@@ -32,6 +33,18 @@ function frameHostname(): string {
   } catch {
     return '';
   }
+}
+
+/**
+ * Hostname of the page in the address bar. Embedded documents (players, maps, consent
+ * walls) belong to that page: they are dark or light with it, whatever their own site.
+ * `ancestorOrigins` is readable from cross-origin frames; when the page's origin is
+ * hidden (`null`: sandboxed page, `referrerpolicy="no-referrer"`), the frame decides for itself.
+ */
+function pageHostname(): string {
+  const { ancestorOrigins } = location;
+  const top = ancestorOrigins[ancestorOrigins.length - 1];
+  return (top && URL.parse(top)?.hostname) || frameHostname();
 }
 
 async function recordNative(hostname: string, native: boolean, marker: NativeMarker | null = null): Promise<void> {
@@ -89,8 +102,8 @@ async function writeCache(
  */
 export default defineUnlistedScript(async () => {
   const root = document.documentElement;
-  if (!(document instanceof HTMLDocument) || !root) {
-    // SVG/XML documents: the base layer must not flatten them.
+  if (!(root instanceof HTMLHtmlElement)) {
+    // SVG/XML documents (XHTML pages are themed): the base layer must not flatten them.
     root?.setAttribute('data-sombre', 'off');
     return;
   }
@@ -104,6 +117,12 @@ export default defineUnlistedScript(async () => {
       if (isTop) void recordNative(hostname, true, marker);
     },
   );
+
+  const pageHost = isTop ? hostname : pageHostname();
+  const resolve = () =>
+    isTop
+      ? resolveEffective(settings, hostname, osQuery.matches)
+      : resolveEmbedded(settings, hostname, pageHost, osQuery.matches);
 
   const key = siteKey(hostname);
   const cacheKey = CACHE_PREFIX + key;
@@ -122,7 +141,7 @@ export default defineUnlistedScript(async () => {
   const applyFixes = () => engine.setFixes(pageFixes(hostname, localFixes, sharedFixes, settings.sharedFixes));
   applyFixes();
   const verdict = normalizeNative(stored[NATIVE_KEY])[key];
-  const startsOn = resolveEffective(settings, hostname, osQuery.matches).on;
+  const startsOn = resolve().on;
   if (verdict?.marker && startsOn) engine.applyRememberedMarker(verdict.marker);
 
   // Stale-while-revalidate: mirrors of known stylesheets without waiting for the network.
@@ -137,7 +156,7 @@ export default defineUnlistedScript(async () => {
   const update = async (animate: boolean) => {
     clearTimeout(switchTimer);
     if (settings.schedule.enabled) switchTimer = setTimeout(() => void update(true), nextSwitch(settings.schedule) + 1000);
-    const effective = resolveEffective(settings, hostname, osQuery.matches);
+    const effective = resolve();
     await engine.setEnabled(effective.on, { animate, ignoreNative: effective.reason === 'site-dark' });
     if (isTop) {
       const message: PageStateMessage = { type: 'sombre:state', on: effective.on };
@@ -168,7 +187,7 @@ export default defineUnlistedScript(async () => {
         const key = findSiteKey(Object.keys(settings.sites), hostname);
         const state: PageState = {
           hostname,
-          effective: resolveEffective(settings, hostname, osQuery.matches),
+          effective: resolve(),
           siteState: key ? settings.sites[key]! : null,
           native: engine.native,
         };

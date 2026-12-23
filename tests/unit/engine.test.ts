@@ -252,3 +252,18 @@ describe('rewriteValue', () => {
     expect(out).toBe(formatColor(transformColor(rgba('#fff'), 'bg')));
   });
 });
+
+describe('colors put together from variables', () => {
+  it.each([
+    'rgb(var(--r), var(--g), var(--b))',
+    'hsl(var(--h) var(--s) 98%)',
+    'rgb(from var(--c) r g b)',
+    'oklch(var(--b1)/var(--o))',
+  ])('%s is transformed by the browser', (value) => {
+    expect(rewriteValue(value, 'bg')).toContain(`oklch(from ${value} calc(`);
+  });
+
+  it('leaves a color made from the text color, already themed', () => {
+    expect(rewriteValue('rgb(from currentcolor r g b / var(--a))', 'border')).toBeNull();
+  });
+});

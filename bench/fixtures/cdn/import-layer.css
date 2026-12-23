@@ -1,0 +1,6 @@
+@import "import-layer-low.css" layer(low);
+@layer high {
+  .tag {
+    background: #0a0;
+  }
+}
