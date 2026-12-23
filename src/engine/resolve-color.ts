@@ -33,6 +33,8 @@ export function resolveColorInBrowser(text: string): Rgba | null {
       }
     }
   }
+  // Animated colors never repeat: keep the cache bounded.
+  if (cache.size > 4096) cache.clear();
   cache.set(text, result);
   return result;
 }

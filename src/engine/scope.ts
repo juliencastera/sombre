@@ -49,7 +49,7 @@ export class Scope {
     this.root = root;
     this.#context = context;
     this.#base = root instanceof Document ? context.store.create(context.baseRules()) : null;
-    this.#attributes = new AttributeStyles(context.store.create(), context.options, (rule) =>
+    this.#attributes = new AttributeStyles(root, context.store.create(), context.store.create(), context.options, (rule) =>
       root instanceof Document ? context.store.wrap(rule) : rule,
     );
     this.#fixes = context.store.create();
@@ -101,7 +101,7 @@ export class Scope {
     const page = this.root.adoptedStyleSheets.filter((sheet) => !store.isOurs(sheet) && sheet !== guard);
     const ours: CSSStyleSheet[] = [];
     if (this.#base) ours.push(this.#base, this.#context.icons);
-    ours.push(this.#attributes.sheet);
+    ours.push(this.#attributes.sheet, this.#attributes.liveSheet);
     for (const source of [...this.root.styleSheets, ...page]) {
       const mirror = store.mirrorOf(source);
       if (mirror) ours.push(mirror);
@@ -122,7 +122,7 @@ export class Scope {
     for (const record of records) {
       if (record.type === 'attributes') {
         const target = record.target as Element;
-        if (STYLE_ATTRIBUTES.includes(record.attributeName!)) this.#attributes.process(target);
+        if (STYLE_ATTRIBUTES.includes(record.attributeName!)) this.#attributes.update(target);
         else if (target.localName === 'link' || target.localName === 'style') dirty = true;
       } else if (record.type === 'characterData') {
         if (record.target.parentNode?.nodeName === 'STYLE') dirty = true;

@@ -129,9 +129,12 @@ const DARKENING_BLEND = /^(?:multiply|darken|color-burn)$/;
 const MEDIA_SUBJECT = /(?:^|[\s>+~])(?:img|picture|video|canvas|svg)(?![\w-])[^\s>+~]*$/i;
 
 /** Whether every selector of a list styles a picture (`.card img`, `picture.photo`). */
-export function selectsMedia(selectorText: string): boolean {
-  return selectorText.split(',').every((selector) => MEDIA_SUBJECT.test(selector.trim()) && !selector.includes('::'));
+export function selectsMedia(selectorText: string, subject = MEDIA_SUBJECT): boolean {
+  return selectorText.split(',').every((selector) => subject.test(selector.trim()) && !selector.includes('::'));
 }
+
+/** The same for a canvas, which the page draws itself: Sombre ignores it. */
+const CANVAS_SUBJECT = /(?:^|[\s>+~])canvas(?![\w-])[^\s>+~]*$/i;
 
 /**
  * Transformed color declarations of a style block. `forceImportant` is used for
@@ -289,36 +292,37 @@ function prelude(rule: CSSRule): string {
  */
 export function generateRules(rules: CSSRuleList, options: GenerateOptions): string {
   let out = '';
-  for (let i = 0; i < rules.length; i++) {
-    const rule = rules[i]!;
-    if (rule instanceof CSSStyleRule) {
-      const nested = rule.cssRules?.length ? generateRules(rule.cssRules, options) : '';
-      const invert = /invert\(\s*([\d.]*)(%?)/.exec(rule.style.getPropertyValue('filter'));
-      if (invert && (invert[1] ? +invert[1] / (invert[2] ? 100 : 1) : 1) >= 0.5) options.inverts?.(rule.selectorText);
-      const blend = rule.style.getPropertyValue('mix-blend-mode');
-      const media = blend !== '' && selectsMedia(rule.selectorText);
-      out += wrap(
-        rule.selectorText,
-        declarations(rule.style, options, false, media) + computedBackground(rule.style, rule.selectorText, options) + nested,
-      );
-      // The same blend on the pictures' container (a product gallery) hides them just as well.
-      if (!media && DARKENING_BLEND.test(blend.trim()) && !rule.selectorText.includes('::')) {
-        const important = rule.style.getPropertyPriority('mix-blend-mode') ? '!important' : '';
-        out += `:is(${rule.selectorText}):has(img,picture,video,canvas){mix-blend-mode:normal${important}}`;
-      }
-    } else if (rule instanceof CSSMediaRule) {
-      out += wrap(`@media ${rule.media.mediaText}`, generateRules(rule.cssRules, options));
-    } else if (rule instanceof CSSSupportsRule) {
-      out += wrap(`@supports ${rule.conditionText}`, generateRules(rule.cssRules, options));
-    } else if (rule instanceof CSSLayerBlockRule) {
-      out += wrap(`@layer ${rule.name}`, generateRules(rule.cssRules, options));
-    } else if (rule instanceof CSSImportRule) {
-      out += importRule(rule, options);
-    } else if ('style' in rule && !('selectorText' in rule) && rule.constructor.name === 'CSSNestedDeclarations') {
-      out += declarations((rule as CSSRule & { style: CSSStyleDeclaration }).style, options);
-    } else if (rule instanceof CSSGroupingRule && /^@(?:container|scope|starting-style)\b/.test(rule.cssText)) {
-      out += wrap(prelude(rule), generateRules(rule.cssRules, options));
-    }
-  }
+  for (let i = 0; i < rules.length; i++) out += generateRule(rules[i]!, options);
   return out;
+}
+
+/** Mirror of one rule (see generateRules). */
+export function generateRule(rule: CSSRule, options: GenerateOptions): string {
+  if (rule instanceof CSSStyleRule) {
+    const nested = rule.cssRules?.length ? generateRules(rule.cssRules, options) : '';
+    if (selectsMedia(rule.selectorText, CANVAS_SUBJECT)) return wrap(rule.selectorText, nested);
+    const invert = /invert\(\s*([\d.]*)(%?)/.exec(rule.style.getPropertyValue('filter'));
+    if (invert && (invert[1] ? +invert[1] / (invert[2] ? 100 : 1) : 1) >= 0.5) options.inverts?.(rule.selectorText);
+    const blend = rule.style.getPropertyValue('mix-blend-mode');
+    const media = blend !== '' && selectsMedia(rule.selectorText);
+    const out = wrap(
+      rule.selectorText,
+      declarations(rule.style, options, false, media) + computedBackground(rule.style, rule.selectorText, options) + nested,
+    );
+    // The same blend on the pictures' container (a product gallery) hides them just as well.
+    if (media || !DARKENING_BLEND.test(blend.trim()) || rule.selectorText.includes('::')) return out;
+    const important = rule.style.getPropertyPriority('mix-blend-mode') ? '!important' : '';
+    return `${out}:is(${rule.selectorText}):has(img,picture,video,canvas){mix-blend-mode:normal${important}}`;
+  }
+  if (rule instanceof CSSMediaRule) return wrap(`@media ${rule.media.mediaText}`, generateRules(rule.cssRules, options));
+  if (rule instanceof CSSSupportsRule) return wrap(`@supports ${rule.conditionText}`, generateRules(rule.cssRules, options));
+  if (rule instanceof CSSLayerBlockRule) return wrap(`@layer ${rule.name}`, generateRules(rule.cssRules, options));
+  if (rule instanceof CSSImportRule) return importRule(rule, options);
+  if ('style' in rule && !('selectorText' in rule) && rule.constructor.name === 'CSSNestedDeclarations') {
+    return declarations((rule as CSSRule & { style: CSSStyleDeclaration }).style, options);
+  }
+  if (rule instanceof CSSGroupingRule && /^@(?:container|scope|starting-style)\b/.test(rule.cssText)) {
+    return wrap(prelude(rule), generateRules(rule.cssRules, options));
+  }
+  return '';
 }
