@@ -138,8 +138,8 @@ The popup states this and offers "Use Sombre's engine instead" (the site's Dark 
   skipped when `prefers-reduced-motion: reduce`, and on pages over 1500 elements: the
   snapshot costs about a frame per few thousand elements (heavy fixture: 85 ms with the
   transition, 27 ms without), so large pages switch instantly rather than late.
-- Keyboard shortcut via `chrome.commands` (default `Alt+Shift+D`, same as Dark Reader's:
-  disable it while both are installed). The shortcut toggles **the current site**
+- Keyboard shortcut via `chrome.commands` (default `Alt+Shift+S`: Chrome 160
+  no longer gives `Alt+Shift+D` to extensions). The shortcut toggles **the current site**
   (create/remove a site exception), not the global default; the toolbar click opens the popup (§7).
 - Injection goes through a small `StyleInjector` interface so a Firefox port only
   needs an alternative implementation.
