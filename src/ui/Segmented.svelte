@@ -28,8 +28,10 @@
       data-value={option.value}
       aria-checked={option.value === value}
       tabindex={option.value === value || (value === null && option === options[0]) ? 0 : -1}
-      onclick={() => onchange(option.value)}>{option.label}</button
+      onclick={() => onchange(option.value)}
     >
+      {option.label}
+    </button>
   {/each}
 </div>
 
