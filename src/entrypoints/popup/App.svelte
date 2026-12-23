@@ -112,7 +112,7 @@
     <header>
       <h1 title={page.hostname}>{page.hostname}</h1>
       <p class="status" data-testid="status">
-        <span class="dot" class:on={effective.on} aria-hidden="true"></span>
+        <span class={['dot', { on: effective.on }]} aria-hidden="true"></span>
         {nativeInUse ? t('nativeStatus') : t(REASONS[effective.reason])}
       </p>
       {#if nativeInUse}
