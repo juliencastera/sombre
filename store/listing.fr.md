@@ -30,7 +30,7 @@ RESPECTE LES SITES QUI ONT DÉJÀ UN THÈME SOMBRE
 Quand un site a son propre mode sombre, Sombre le détecte, l'active quand c'est possible, et n'assombrit que ce qui reste clair.
 
 UN CLIC PAR SITE
-Depuis la barre d'outils : suivre votre réglage par défaut, toujours sombre, ou jamais sur ce site. Alt+Maj+D bascule le site courant.
+Depuis la barre d'outils : suivre votre réglage par défaut, toujours sombre, ou jamais sur ce site. Alt+Maj+S bascule le site courant.
 
 CORRIGEZ N'IMPORTE QUEL ÉLÉMENT
 Un élément s'affiche mal ? Sélectionnez-le sur la page et gardez l'original, inversez-le ou forcez-le en sombre. Les corrections sont mémorisées pour le site et exportables. Une liste partagée et signée de corrections pour les sites populaires est mise à jour chaque jour.
