@@ -278,9 +278,9 @@
       </div>
       <div class="inline">
         <kbd data-testid="shortcut">{shortcut || t('shortcutNone')}</kbd>
-        <button type="button" class="link-button" onclick={() => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })}
-          >{t('shortcutChange')}</button
-        >
+        <button type="button" class="link-button" onclick={() => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })}>
+          {t('shortcutChange')}
+        </button>
       </div>
     </div>
   </section>

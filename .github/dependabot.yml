@@ -15,6 +15,10 @@ updates:
       # @types/node follows the Node major the workflows run (24), not the latest release.
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
+      # typescript-eslint does not support TypeScript 7 yet (its peer range stops below 6.1), so
+      # npm ci fails with it. Remove this once it does.
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:
