@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.1.1](https://github.com/juliencastera/sombre/compare/v1.1.0...v1.1.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **engine:** canvas, embedded content and 27 compatibility bugs ([6b81232](https://github.com/juliencastera/sombre/commit/6b8123278f4aed84b022caad84fb6bc0b1354c40))
+* **engine:** fix 27 bugs found in a compatibility audit ([2cfcdd8](https://github.com/juliencastera/sombre/commit/2cfcdd8c49be5245b2c76ad402d73857a578164b))
+* **engine:** ignore canvas and turn embedded content off with the page ([af8b90b](https://github.com/juliencastera/sombre/commit/af8b90bbb655bcc344a3a082304666127f2ee0ff))
+* move the default shortcut to Alt+Shift+S for Chrome 160 ([769e3d3](https://github.com/juliencastera/sombre/commit/769e3d3ffad6ac4708d91ae3a0b957c579d3542f))
+
 ## [1.1.0](https://github.com/juliencastera/sombre/compare/v1.0.2...v1.1.0) (2026-11-01)
 
 
