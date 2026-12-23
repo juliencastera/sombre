@@ -10,6 +10,14 @@ import { contrastTarget } from './transform.ts';
 /** Attribute carrying a contrast fix (`#rrggbb` without `#`); styled by one rule per color. */
 export const FIX_ATTRIBUTE = 'data-sombre-fix';
 
+/**
+ * A page animated from script changes styles or moves text on every frame: after a
+ * few runs in a row, they are spaced so that the pass takes a small share of the time.
+ */
+const FREE_RUNS = 5;
+const MIN_REST_MS = 200;
+const REST_FACTOR = 20;
+
 function parent(el: Element): Element | null {
   if (el.parentElement) return el.parentElement;
   const root = el.getRootNode();
@@ -29,7 +37,14 @@ export class ContrastPass {
   readonly #addRule: (el: Element, hex: string) => void;
   readonly #active: () => boolean;
   readonly #ignored: (el: Element) => boolean;
+  /** Elements to examine at the next run; null: every visible one (styles changed). */
+  #fresh: Set<Element> | null = new Set();
   #queued = false;
+  /** When the last run ended, and how long to leave the page alone after it. */
+  #lastRun = 0;
+  #rest = 0;
+  /** Runs since the page was last quiet for a second. */
+  #runs = 0;
 
   constructor(addRule: (el: Element, hex: string) => void, active: () => boolean, ignored: (el: Element) => boolean) {
     this.#addRule = addRule;
@@ -38,10 +53,15 @@ export class ContrastPass {
     this.#io = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) this.#visible.add(entry.target);
-          else this.#visible.delete(entry.target);
+          if (entry.isIntersecting) {
+            this.#visible.add(entry.target);
+            this.#fresh?.add(entry.target);
+          } else {
+            this.#visible.delete(entry.target);
+            this.#fresh?.delete(entry.target);
+          }
         }
-        this.schedule();
+        if (this.#fresh?.size !== 0) this.#queue();
       },
       { rootMargin: '300px 0px' },
     );
@@ -61,20 +81,34 @@ export class ContrastPass {
 
   /** Styles changed: re-evaluate what is on screen. */
   schedule(): void {
+    this.#fresh = null;
+    this.#queue();
+  }
+
+  #queue(): void {
     if (this.#queued) return;
     this.#queued = true;
-    requestIdleCallback(
-      () => {
-        this.#queued = false;
-        this.#run();
-      },
-      { timeout: 300 },
-    );
+    const idle = () =>
+      requestIdleCallback(
+        () => {
+          this.#queued = false;
+          const start = performance.now();
+          this.#runs = start - this.#lastRun > 1000 ? 1 : this.#runs + 1;
+          this.#run();
+          this.#lastRun = performance.now();
+          this.#rest = Math.max(MIN_REST_MS, (this.#lastRun - start) * REST_FACTOR);
+        },
+        { timeout: 300 },
+      );
+    const wait = this.#lastRun + this.#rest - performance.now();
+    if (this.#runs >= FREE_RUNS && wait > 0) setTimeout(idle, wait);
+    else idle();
   }
 
   #run(): void {
     if (!this.#active()) return;
-    const elements = [...this.#visible].filter((el) => el.isConnected && !this.#ignored(el));
+    const elements = [...(this.#fresh ?? this.#visible)].filter((el) => el.isConnected && !this.#ignored(el));
+    this.#fresh = new Set();
     const canvas = canvasColor(document.documentElement, true);
     const backgrounds = new Map<Element, Rgb | null>();
 

@@ -43,13 +43,15 @@ test('a transparent overlay frame stays see-through', async ({ context, pressSho
   await expect.poll(() => frameReady(overlay(page))).toBe(true);
   await expectSeeThrough(page);
 
-  // Sombre left off on the page (as on a site with its own dark theme) but on in the frames:
-  // each frame takes its own element's scheme, or the browser paints its canvas opaque.
+  // Each frame takes its own element's scheme, or the browser paints its canvas opaque.
   // The relay must not hand the overlay the answer meant for itself.
-  await pressShortcut();
-  await expect.poll(() => sombreState(page)).toBe('off');
   await expect.poll(() => rootScheme(relay(page))).toBe('light');
   expect(await rootScheme(overlay(page))).toBe('dark');
+
+  // Turned off on the page, Sombre is off in the frames too (see embeds.spec.ts).
+  await pressShortcut();
+  await expect.poll(() => sombreState(page)).toBe('off');
+  await expect.poll(() => overlay(page).evaluate(() => document.documentElement.getAttribute('data-sombre'))).toBe('off');
   await expectSeeThrough(page);
 });
 

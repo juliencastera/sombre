@@ -84,6 +84,9 @@ function fixRule(fix: Fix): string {
   }
 }
 
+/** The node an event was dispatched on, inside shadow trees too. */
+const origin = (event: Event) => event.composedPath()[0] as Node | undefined;
+
 const timeout = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function domReady(): Promise<void> {
@@ -196,6 +199,7 @@ export class Engine {
     };
     this.#documentScope = this.#register(new Scope(document, this.#context));
     this.#listen();
+    this.#watchRoot();
     if (this.#frameScheme) {
       askParent((scheme) => {
         if (scheme === this.#frameScheme) return;
@@ -307,7 +311,15 @@ export class Engine {
     // Capturing a View Transition snapshot costs about a frame per few thousand elements:
     // large pages switch instantly instead of late.
     const small = document.getElementsByTagName('*').length <= VIEW_TRANSITION_MAX_ELEMENTS;
-    if (animate && small && !reducedMotion && document.visibilityState === 'visible' && 'startViewTransition' in document) {
+    // Frames switch with the page's own cross-fade; one out of sight would not run its transition until shown.
+    if (
+      animate &&
+      !this.#frameScheme &&
+      small &&
+      !reducedMotion &&
+      document.visibilityState === 'visible' &&
+      'startViewTransition' in document
+    ) {
       document.startViewTransition(apply);
     } else {
       apply();
@@ -436,51 +448,79 @@ export class Engine {
 
   /** Signals from the MAIN-world hooks, which see what the page does to the CSSOM. */
   #listen(): void {
-    const origin = (event: Event) => event.composedPath()[0] as Node | undefined;
-    document.addEventListener(
-      EVENTS.sheet,
-      (event) => {
-        const target = origin(event);
-        if (target instanceof HTMLStyleElement || target instanceof SVGStyleElement || target instanceof HTMLLinkElement) {
-          this.#store.markDirty(target.sheet);
-          const scope = this.#scopeOf(target.getRootNode());
-          if (scope) this.#schedule(scope);
-        } else {
-          this.#store.markConstructedDirty();
-          this.#scheduleAll();
-        }
-      },
-      true,
-    );
-    document.addEventListener(
-      EVENTS.shadow,
-      (event) => {
-        const host = origin(event);
-        if (host instanceof Element && host.shadowRoot) this.#addShadowRoot(host.shadowRoot);
-      },
-      true,
-    );
-    document.addEventListener(
-      EVENTS.adopted,
-      (event) => {
-        // The page reassigned adoptedStyleSheets: put our mirrors back last.
-        const target = origin(event);
-        const scope =
-          target instanceof Element && target.shadowRoot ? this.#shadowScopes.get(target.shadowRoot) : this.#documentScope;
-        if (scope) this.#schedule(scope);
-      },
-      true,
-    );
+    document.addEventListener(EVENTS.sheet, this.#onSheet, true);
+    document.addEventListener(EVENTS.shadow, this.#onShadow, true);
+    document.addEventListener(EVENTS.adopted, this.#onAdopted, true);
     // Stylesheets finish loading after their <link> is inserted.
-    const onLinkLoad = (event: Event) => {
-      const target = event.target as Node | null;
-      if (target?.nodeName !== 'LINK') return;
+    document.addEventListener('load', this.#onLinkLoad, true);
+    document.addEventListener('error', this.#onLinkLoad, true);
+  }
+
+  /**
+   * `document.open()` (ads, rich text editors) replaces the root element and drops every
+   * listener: without its attributes, the new root would show the base layer for good,
+   * dark even once Sombre is off. The same goes for a page that strips the attributes it does
+   * not know (hydration); one that keeps doing so wins in the end.
+   */
+  #watchRoot(): void {
+    let root = document.documentElement;
+    let restores = 0;
+    const attributes = { attributeFilter: [STATE_ATTR, READY_ATTR, FRAME_ATTR] };
+    const observer = new MutationObserver(() => {
+      const current = document.documentElement;
+      if (!current) return;
+      const replaced = current !== root;
+      const complete =
+        (!this.#rendered || current.hasAttribute(STATE_ATTR)) &&
+        (!this.#rendered || !this.#ready || current.hasAttribute(READY_ATTR)) &&
+        (!this.#frameScheme || current.hasAttribute(FRAME_ATTR));
+      if (!replaced && (complete || restores++ > 20)) return;
+      if (replaced) {
+        root = current;
+        observer.observe(root, attributes);
+        this.#listen();
+      }
+      if (this.#frameScheme) root.setAttribute(FRAME_ATTR, '');
+      if (this.#rendered) this.#render(false);
+      this.#schedule(this.#documentScope);
+    });
+    observer.observe(document, { childList: true });
+    observer.observe(root, attributes);
+  }
+
+  readonly #onSheet = (event: Event) => {
+    const target = origin(event);
+    if (target instanceof HTMLStyleElement || target instanceof SVGStyleElement || target instanceof HTMLLinkElement) {
+      this.#store.markDirty(target.sheet);
       const scope = this.#scopeOf(target.getRootNode());
       if (scope) this.#schedule(scope);
-    };
-    document.addEventListener('load', onLinkLoad, true);
-    document.addEventListener('error', onLinkLoad, true);
-  }
+    } else {
+      const changed = document.adoptedStyleSheets[(event as CustomEvent<number>).detail];
+      if (changed) this.#store.markDirty(changed);
+      else this.#store.markConstructedDirty();
+      this.#scheduleAll();
+    }
+  };
+
+  readonly #onShadow = (event: Event) => {
+    const host = origin(event);
+    if (host instanceof Element && host.shadowRoot) this.#addShadowRoot(host.shadowRoot);
+  };
+
+  readonly #onAdopted = (event: Event) => {
+    // The page reassigned adoptedStyleSheets: put our mirrors back last.
+    const target = origin(event);
+    const scope =
+      target instanceof Element && target.shadowRoot ? this.#shadowScopes.get(target.shadowRoot) : this.#documentScope;
+    if (scope) this.#schedule(scope);
+  };
+
+  readonly #onLinkLoad = (event: Event) => {
+    const target = event.target as Node | null;
+    if (target?.nodeName !== 'LINK') return;
+    const scope = this.#scopeOf(target.getRootNode());
+    if (scope) this.#schedule(scope);
+  };
 
   // ── Native dark themes ────────────────────────────────────────────────────
 
