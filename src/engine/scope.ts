@@ -1,5 +1,5 @@
 import { AttributeStyles, STYLE_ATTRIBUTES } from './attributes.ts';
-import { FIX_ATTRIBUTE } from './contrast.ts';
+import { FIX_ATTRIBUTE, type FixHost } from './contrast.ts';
 import type { GenerateOptions } from './generate.ts';
 import type { MirrorStore } from './mirrors.ts';
 
@@ -34,15 +34,15 @@ function sameSheets(a: readonly CSSStyleSheet[], b: readonly CSSStyleSheet[]): b
  * A style scope: the document or one open shadow root. Stylesheets do not cross
  * shadow boundaries, so each scope adopts its own mirrors, after the page's.
  */
-export class Scope {
+export class Scope implements FixHost {
   readonly root: Document | ShadowRoot;
   readonly #context: ScopeContext;
   readonly #attributes: AttributeStyles;
   /** Document-only defaults for pages that style nothing. */
   readonly #base: CSSStyleSheet | null;
-  /** One rule per contrast-fix color (see ContrastPass). */
+  /** Two groups: the transitions held while fixes are suspended, then one rule per contrast fix (see ContrastPass). */
   readonly #fixes: CSSStyleSheet;
-  readonly #fixColors = new Set<string>();
+  readonly #fixKeys = new Map<string, string>();
   #started = false;
 
   constructor(root: Document | ShadowRoot, context: ScopeContext) {
@@ -52,13 +52,33 @@ export class Scope {
     this.#attributes = new AttributeStyles(root, context.store.create(), context.store.create(), context.options, (rule) =>
       root instanceof Document ? context.store.wrap(rule) : rule,
     );
-    this.#fixes = context.store.create();
+    this.#fixes = context.store.create(`@media not all{[${FIX_ATTRIBUTE}]{transition:none!important}}@media all{}`);
   }
 
-  addFix(hex: string): void {
-    if (this.#fixColors.has(hex)) return;
-    this.#fixColors.add(hex);
-    this.#fixes.insertRule(`[${FIX_ATTRIBUTE}="${hex}"]{color:#${hex}!important}`, this.#fixes.cssRules.length);
+  addFix(declaration: string): string {
+    let key = this.#fixKeys.get(declaration);
+    if (key) return key;
+    key = /^color:#(\w+)$/.exec(declaration)?.[1] ?? `g${this.#fixKeys.size}`;
+    this.#fixKeys.set(declaration, key);
+    const group = this.#fixes.cssRules[1] as CSSMediaRule;
+    group.insertRule(`[${FIX_ATTRIBUTE}="${key}"]{${declaration}!important}`, group.cssRules.length);
+    return key;
+  }
+
+  suspendFixes(on: boolean): void {
+    const [hold, fixes] = this.#fixes.cssRules as unknown as [CSSMediaRule, CSSMediaRule];
+    if (on) hold.media.mediaText = 'all';
+    fixes.media.mediaText = on ? 'not all' : 'all';
+    if (on) return;
+    // Computed with the fixes back, before transitions may run again.
+    const host = this.root instanceof Document ? this.root.documentElement : this.root.host;
+    void getComputedStyle(host).color;
+    hold.media.mediaText = 'not all';
+  }
+
+  /** Sombre is on or off on this page. */
+  setActive(on: boolean): void {
+    this.#attributes.setActive(on);
   }
 
   /** Colors changed (contrast level): regenerate everything this scope owns. */
@@ -129,6 +149,7 @@ export class Scope {
       } else {
         if (record.target.nodeName === 'STYLE') dirty = true;
         for (const node of record.addedNodes) {
+          if (node instanceof Text) this.#context.watchText(node);
           if (!(node instanceof Element)) continue;
           this.#attributes.scan(node);
           this.#context.discoverShadowRoots(node);

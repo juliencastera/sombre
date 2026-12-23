@@ -49,9 +49,10 @@ export function baseLayers(): Record<string, string> {
   const files: Record<string, string> = {};
   for (const tone of TONES) {
     const css = baseLayer(tone);
-    files[baseLayerFile(tone, false)] = css;
+    // Prints keep the page's own colors.
+    files[baseLayerFile(tone, false)] = `@media screen {\n${css}}\n`;
     // Auto mode: applied only while the OS is dark, so no script has to decide before first paint.
-    files[baseLayerFile(tone, true)] = `@media (prefers-color-scheme: dark) {\n${css}}\n`;
+    files[baseLayerFile(tone, true)] = `@media screen and (prefers-color-scheme: dark) {\n${css}}\n`;
   }
   setTone('neutral');
   return files;
