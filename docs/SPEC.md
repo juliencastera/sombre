@@ -185,6 +185,14 @@ The popup states this and offers "Use Sombre's engine instead" (the site's Dark 
 | Pictures blended into a light surface (`mix-blend-mode: multiply / darken / color-burn` on rules whose subject is `img`, `picture`, `video`, `canvas` or `svg`) | Mirrored as `normal`: the blend kept the darker of the photo and its now-dark card, which hides the photo. It shows on its own white background instead. Blends on other elements (tints over pictures) are the design and stay |
 | SVG artwork styled by its own `<style>` (logos exported as `.st1{fill:#0087CD}`) | Paints (`fill`, `stroke`, `stop-color`, `flood-color`) of sheets owned by an `SVGStyleElement` use an `art` role: vivid colors from mid lightness up stay as drawn, greys, black and dark colors move into the text band like ink. A sheet that paints white next to a vivid color carries its own backdrop (white shapes would not show on the white page otherwise): its dark details sit on that backdrop, so all its colors stay as drawn. For inline styles and `fill=` attributes, each `<svg>` is classified once, in paint order: when its first opaque shape is vivid and white is painted later (a logo on its own badge), it gets `data-sombre-art` and the inline and attribute rules skip its inside (`:not([data-sombre-art] *)`). A chart whose first shape is a white plot background is still darkened |
 | Icons drawn with `mask-image` | The rule's `background-color` is the icon's ink: transformed as text, not as a surface |
+| Colors put together from variables (`hsl(var(--h) var(--s) var(--l))`, `rgb(from var(--c) …)`, daisyUI's `oklch(var(--b1))`) | The transform's curves written in CSS (`dynamicColor`): `oklch(from <source> calc(…) calc(…) h)` |
+| `@keyframes` | Copied with their colors transformed: animations override every normal declaration, and a later `@keyframes` replaces the whole animation |
+| Masked icons whose color comes from another rule | Mask rules set `--sombre-mask` (registered, not inherited); dark background colors carry both versions: `if(style(--sombre-mask:1): ink; else: surface)` |
+| SVG shapes without a fill | `fill` on the root with zero specificity, inherited by every shape the page leaves black; not in preserve mode nor inside `<mask>` |
+| Closed shadow roots | Read with `chrome.dom.openOrClosedShadowRoot`, on custom elements and hosts seen by the `attachShadow` hook |
+| Inline `!important` colors | No stylesheet can override them: they lose their priority while Sombre is on and get it back when it is off |
+| Editors (`contenteditable`) | Sombre writes no attribute inside: it would be saved with the text. No DOM contrast pass there |
+| Print | Base layer and mirrors only apply to `screen` |
 
 **v1.x:** `<img>` elements stay untouched, as in Dark Reader (a dark logo in an `<img>` takes
 an `invert` site fix); optional mild dimming of large bright images. Gradient colors are
@@ -192,7 +200,7 @@ already transformed since M1.
 
 **Animated content.** A `<canvas>` is ignored: neither its inline style nor rules whose subject is `canvas` are mirrored. Colors animated from script never pile up rules: an element whose colors changed 4 times gets its own pair of rules, rewritten in place (`data-sombre-live-<n>`), and values no longer on the page are swept once 500 are remembered. A stylesheet that changes again and again only generates its new rules, and after 5 runs in a row the contrast pass rests at least 200 ms (20 × its own duration) between runs.
 
-**Out of scope:** `<canvas>` apps (Docs, Figma), closed shadow roots, built-in PDF viewer.
+**Out of scope:** `<canvas>` apps (Docs, Figma), built-in PDF viewer.
 
 **Known gaps:** `adoptedStyleSheets.push()` (observable array mutation, no setter to hook)
 is only picked up on the next rebuild; channel variables in RGB form are recognized only
@@ -329,7 +337,7 @@ As built in M6:
 | Manifest | MV3 |
 | Language | TypeScript (strict) |
 | Extension framework / build | WXT (Vite) |
-| Content script | Vanilla TS, zero dependencies, built as a WXT unlisted script declared in the manifest (no WXT content script runtime). Budget < 46 KB minified, enforced by an E2E test (45.6 KB with animated content; revised from 30 KB, then 34 KB, 37 KB, 38 KB, 40 KB and 44 KB, as contrast passes, native themes, cache, fixes, image analysis, frame schemes, site-compatibility fixes and animated content landed). Chrome code-caches extension scripts, so the remaining cost is negligible. The element picker is a separate script injected on demand |
+| Content script | Vanilla TS, zero dependencies, built as a WXT unlisted script declared in the manifest (no WXT content script runtime). Budget < 52 KB minified, enforced by an E2E test (51.2 KB after the audit fixes; revised from 30 KB, then 34 KB, 37 KB, 38 KB, 40 KB, 44 KB and 46 KB, as contrast passes, native themes, cache, fixes, image analysis, frame schemes, site-compatibility fixes and animated content landed). Chrome code-caches extension scripts, so the remaining cost is negligible. The element picker is a separate script injected on demand |
 | Popup / options | Svelte 5 |
 | Unit tests | Vitest (color math, APCA, rule rewriting) |
 | E2E / benchmark | Playwright with extension loaded |

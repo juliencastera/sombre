@@ -1,8 +1,9 @@
+import { browser } from 'wxt/browser';
 import { formatColor, parseColor } from '../shared/color/parse.ts';
 import type { Fix } from '../shared/fixes.ts';
 import type { ContrastLevel, NativeMarker, Tone } from '../shared/settings.ts';
 import { ContrastPass } from './contrast.ts';
-import type { GenerateOptions } from './generate.ts';
+import { MASK_PROPERTY, type GenerateOptions } from './generate.ts';
 import { askParent, serveFrames, type Scheme } from './frames.ts';
 import { DarkIcons, ICON_CACHE_PREFIX } from './icons.ts';
 import { MirrorStore } from './mirrors.ts';
@@ -40,8 +41,10 @@ const border = () => formatColor(transformColor({ r: 221, g: 221, b: 221, a: 1 }
  * A frame keeps a transparent canvas and its parent's scheme on its root (`frameScheme`);
  * its content still gets dark form controls.
  */
-const baseRules = (frameScheme: Scheme | null, canvasBg: boolean) =>
-  `:where(:root){${canvasBg ? `background-color:${canvas()};` : ''}color:${canvasText()}}` +
+const baseRules = (frameScheme: Scheme | null, canvasBg: boolean, native: boolean) =>
+  `${MASK_PROPERTY}:where(:root){${canvasBg ? `background-color:${canvas()};` : ''}color:${canvasText()}}` +
+  // SVG shapes without a fill are black: inherited from the root, any fill of the page wins. In a mask, black hides.
+  (native ? '' : `:where(:root){fill:${canvasText()}}:where(mask,[data-sombre-art]):where(:not([fill])){fill:#000}`) +
   (frameScheme
     ? `:root[${FRAME_ATTR}]{color-scheme:${frameScheme}!important}body{color-scheme:dark!important}`
     : ':root{color-scheme:dark!important}');
@@ -87,6 +90,13 @@ function fixRule(fix: Fix): string {
 /** The node an event was dispatched on, inside shadow trees too. */
 const origin = (event: Event) => event.composedPath()[0] as Node | undefined;
 
+/** The shadow root of `el`, closed ones included (extensions may read them; asked only where one is likely). */
+function shadowOf(el: Element, likely = el.localName.includes('-')): ShadowRoot | null {
+  if (el.shadowRoot || !likely || !(el instanceof HTMLElement)) return el.shadowRoot;
+  const { dom } = browser as unknown as { dom?: { openOrClosedShadowRoot(el: HTMLElement): ShadowRoot | null } };
+  return dom?.openOrClosedShadowRoot(el) ?? null;
+}
+
 const timeout = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function domReady(): Promise<void> {
@@ -130,7 +140,7 @@ export class Engine {
 
   readonly #store: MirrorStore;
   readonly #icons: DarkIcons;
-  readonly #guard = new CSSStyleSheet();
+  readonly #guard = new CSSStyleSheet({ media: 'screen' });
   readonly #context: ScopeContext;
   readonly #documentScope: Scope;
   readonly #shadowScopes = new WeakMap<ShadowRoot, Scope>();
@@ -172,13 +182,14 @@ export class Engine {
     const options: GenerateOptions = {
       resolveColor: resolveColorInBrowser,
       icon: (url) => this.#icons.use(url),
+      unthemed: (read) => this.#unthemed(read),
       inverts: (selector) => this.#icons.invertedBy(selector),
     };
     this.#store = new MirrorStore(options, () => this.#scheduleAll());
     this.#icons = new DarkIcons(this.#store.create());
     this.#guard.replaceSync(guardRules());
     this.#contrast = new ContrastPass(
-      (el, hex) => this.#scopeOf(el.getRootNode())?.addFix(hex),
+      (el) => this.#scopeOf(el.getRootNode()),
       () => this.#on && this.#ready,
       (el) => this.#fixed !== null && el.closest(this.#fixed) !== null,
     );
@@ -191,7 +202,7 @@ export class Engine {
       discoverShadowRoots: (node) => this.#discoverShadowRoots(node),
       watchText: (node) => this.#contrast.watch(node),
       baseRules: () =>
-        baseRules(this.#frameScheme, !this.#frameScheme && !this.#bodyPainted) +
+        baseRules(this.#frameScheme, !this.#frameScheme && !this.#bodyPainted, this.native) +
         this.#fixRules +
         this.#dimRule +
         // After dimming, which would otherwise undo it (both have zero specificity).
@@ -298,6 +309,7 @@ export class Engine {
       root.setAttribute(STATE_ATTR, active ? 'on' : 'off');
       if (this.#ready) root.setAttribute(READY_ATTR, '');
       this.#store.setDisabled(!active);
+      this.#forEachScope((scope) => scope.setActive(active));
       this.#guard.disabled = !active || this.#ready;
       if (this.#marker) applyMarker(this.#marker, this.#on);
       // With the guard lifted, `<body>` shows the page's own (mirrored) background.
@@ -390,14 +402,17 @@ export class Engine {
     this.#shadowScopes.set(root, scope);
     if (!this.#ready && this.#baseActive()) scope.adoptGuard();
     if (this.#started) scope.start();
+    if (this.#rendered) scope.setActive(this.#on);
   }
 
   #discoverShadowRoots(node: Node): void {
-    if (node instanceof Element && node.shadowRoot) this.#addShadowRoot(node.shadowRoot);
+    const own = node instanceof Element && shadowOf(node);
+    if (own) this.#addShadowRoot(own);
     if (!(node instanceof Element || node instanceof Document || node instanceof ShadowRoot)) return;
     const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
     for (let el = walker.nextNode() as Element | null; el; el = walker.nextNode() as Element | null) {
-      if (el.shadowRoot) this.#addShadowRoot(el.shadowRoot);
+      const root = shadowOf(el);
+      if (root) this.#addShadowRoot(root);
     }
   }
 
@@ -504,28 +519,35 @@ export class Engine {
 
   readonly #onShadow = (event: Event) => {
     const host = origin(event);
-    if (host instanceof Element && host.shadowRoot) this.#addShadowRoot(host.shadowRoot);
+    const root = host instanceof Element && shadowOf(host, true);
+    if (root) this.#addShadowRoot(root);
   };
 
   readonly #onAdopted = (event: Event) => {
     // The page reassigned adoptedStyleSheets: put our mirrors back last.
     const target = origin(event);
-    const scope =
-      target instanceof Element && target.shadowRoot ? this.#shadowScopes.get(target.shadowRoot) : this.#documentScope;
+    const root = target instanceof Element && shadowOf(target, true);
+    const scope = root ? this.#shadowScopes.get(root) : this.#documentScope;
     if (scope) this.#schedule(scope);
   };
 
   readonly #onLinkLoad = (event: Event) => {
     const target = event.target as Node | null;
-    if (target?.nodeName !== 'LINK') return;
+    if (!(target instanceof HTMLLinkElement || target instanceof HTMLStyleElement)) return;
+    // Its `@import`s have loaded too: a mirror made before them lacks their rules.
+    this.#store.markDirty(target.sheet);
     const scope = this.#scopeOf(target.getRootNode());
     if (scope) this.#schedule(scope);
   };
 
   // ── Native dark themes ────────────────────────────────────────────────────
 
-  /** Evaluate the page's own colors with every Sombre style disabled. Synchronous: nothing paints meanwhile. */
   #looksNative(canvasOnly = false): boolean {
+    return this.#unthemed(() => pageLooksDark(this.#osDark(), canvasOnly));
+  }
+
+  /** Read the page's own styles, with every Sombre one disabled. Synchronous: nothing paints meanwhile. */
+  #unthemed<T>(read: () => T): T {
     const root = document.documentElement;
     const previous = root.getAttribute(STATE_ATTR);
     const guardDisabled = this.#guard.disabled;
@@ -533,7 +555,7 @@ export class Engine {
     this.#store.setDisabled(true);
     this.#guard.disabled = true;
     try {
-      return pageLooksDark(this.#osDark(), canvasOnly);
+      return read();
     } finally {
       if (previous === null) root.removeAttribute(STATE_ATTR);
       else root.setAttribute(STATE_ATTR, previous);

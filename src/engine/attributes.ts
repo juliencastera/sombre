@@ -1,6 +1,6 @@
 import { rgbToOklch } from '../shared/color/oklab.ts';
 import { formatColor, parseColor } from '../shared/color/parse.ts';
-import { ART_PROPERTIES, declarations, type GenerateOptions } from './generate.ts';
+import { ART_PROPERTIES, declarations, isColorProperty, type GenerateOptions } from './generate.ts';
 import { resolveColorInBrowser } from './resolve-color.ts';
 import { transformColor, type Role } from './transform.ts';
 
@@ -18,6 +18,8 @@ const PRESENTATIONAL: Hint[] = [
   { tag: 'body', attribute: 'text', property: 'color', role: 'fg' },
   // SVG artwork: a fill can be a shape's background or its ink, so invert by lightness.
   { tag: '', attribute: 'fill', property: 'fill', role: 'invert' },
+  // Letters are always ink (the grey labels of a chart).
+  ...['text', 'tspan'].map((tag): Hint => ({ tag, attribute: 'fill', property: 'fill', role: 'fg' })),
   { tag: '', attribute: 'stroke', property: 'stroke', role: 'invert' },
   { tag: '', attribute: 'stop-color', property: 'stop-color', role: 'invert' },
 ];
@@ -26,12 +28,27 @@ export const STYLE_ATTRIBUTES = ['style', ...new Set(PRESENTATIONAL.map(({ attri
 export const ATTRIBUTE_SELECTOR = `[style],${PRESENTATIONAL.map(({ tag, attribute }) => `${tag}[${attribute}]`).join(',')}`;
 
 /** Cheap pre-filter: skip inline styles that cannot contain a color. */
-const COLOR_HINT = /color|background|border|fill|stroke|shadow|outline|--/i;
+const COLOR_HINT = /color|background|border|fill|stroke|shadow|outline|mask|--/i;
 
 /** Set on an `<svg>` drawn on its own colored backdrop: its paints stay as drawn (see markArtwork). */
 const ART_ATTR = 'data-sombre-art';
-/** Excludes the inside of such artwork from the rules below. */
-const OUTSIDE_ART = `:not([${ART_ATTR}] *)`;
+/** Excludes the inside of such artwork from the rules below, and masks, where white means "show". */
+const OUTSIDE_ART = `:not([${ART_ATTR}] *,mask,mask *)`;
+const KEPT_PAINT = `[${ART_ATTR}] *,mask,mask *`;
+
+/** Inside an editor, whatever Sombre writes would be saved with the text. */
+export const inEditor = (el: Element) => document.designMode === 'on' || el.closest('[contenteditable]') !== null;
+
+/** `text` as a CSS string: unlike in JSON, a line break is a hexadecimal escape. */
+const cssString = (text: string) =>
+  // eslint-disable-next-line no-control-regex -- control characters are what must be escaped
+  `"${text.replace(/["\\\u0000-\u001f]/g, (ch) => `\\${ch.codePointAt(0)!.toString(16)} `)}"`;
+
+/** Elements whose style attribute holds exactly the declaration `raw`, first or after another one. */
+const holding = (raw: string, first: boolean) =>
+  first
+    ? `:is([style=${cssString(raw)}],[style^=${cssString(`${raw};`)}])`
+    : `:is([style*=${cssString(`;${raw};`)}],[style$=${cssString(`;${raw}`)}])`;
 
 /**
  * Logos drawn on their own colored backdrop (lpo.fr's blue badge with white and
@@ -148,6 +165,9 @@ export class AttributeStyles {
   /** Animated elements. */
   readonly #live = new Map<Element, Live>();
   #nextId = 0;
+  /** Elements with an `!important` inline color, which no stylesheet can override, and those properties. */
+  readonly #important = new Map<Element, Set<string>>();
+  #active = false;
   readonly #artwork = new WeakSet<SVGSVGElement>();
   readonly #scratch = document.createElement('div');
   readonly #options: GenerateOptions;
@@ -180,8 +200,42 @@ export class AttributeStyles {
     }
   }
 
+  /**
+   * Inline `!important` colors lose their priority while Sombre is on, so that our rules win,
+   * and get it back when it is off.
+   */
+  setActive(on: boolean): void {
+    if (on === this.#active) return;
+    this.#active = on;
+    for (const [el, properties] of this.#important) {
+      const { style } = el as HTMLElement;
+      for (const property of properties) {
+        const value = style.getPropertyValue(property);
+        if (value) style.setProperty(property, value, on ? '' : 'important');
+        else properties.delete(property);
+      }
+      if (!el.isConnected || !properties.size) this.#important.delete(el);
+    }
+  }
+
+  #demote(el: Element): void {
+    if (!/!\s*important/i.test(el.getAttribute('style') ?? '') || inEditor(el)) return;
+    const { style } = el as HTMLElement;
+    const properties = [...style].filter(
+      (property) => isColorProperty(property) && style.getPropertyPriority(property) && style.getPropertyValue(property),
+    );
+    if (!properties.length) return;
+    const known = this.#important.get(el) ?? new Set();
+    for (const property of properties) {
+      known.add(property);
+      if (this.#active) style.setProperty(property, style.getPropertyValue(property));
+    }
+    this.#important.set(el, known);
+  }
+
   /** An attribute of `el` changed. */
   update(el: Element): void {
+    this.#demote(el);
     const live = this.#live.get(el);
     if (live) {
       this.#refresh(el, live);
@@ -193,7 +247,7 @@ export class AttributeStyles {
     const count = (last?.count ?? 0) + 1;
     this.#changes.set(el, { colors, count });
     this.process(el);
-    if (count >= LIVE_AFTER && !(el instanceof HTMLCanvasElement)) this.#makeLive(el);
+    if (count >= LIVE_AFTER && !(el instanceof HTMLCanvasElement) && !inEditor(el)) this.#makeLive(el);
     this.#checkSize();
   }
 
@@ -211,7 +265,7 @@ export class AttributeStyles {
   }
 
   #refresh(el: Element, live: Live): void {
-    const art = el instanceof SVGElement && el.closest(`[${ART_ATTR}] *`) !== null;
+    const art = el instanceof SVGElement && el.closest(KEPT_PAINT) !== null;
     let style = '';
     for (const raw of splitDeclarations(el.getAttribute('style') ?? '')) {
       if (COLOR_HINT.test(raw)) style += this.#styleBody(raw, art);
@@ -250,13 +304,14 @@ export class AttributeStyles {
   process(el: Element): void {
     if (el instanceof HTMLCanvasElement) return;
     if (this.#live.has(el)) return;
+    this.#demote(el);
     // A copy of an animated element (cloneNode) must not follow the original's colors.
     for (const name of el.getAttributeNames()) if (name.startsWith(LIVE_ATTR)) el.removeAttribute(name);
     // Classified once, before any of its rules exists.
     const svg = el instanceof SVGElement ? el.closest('svg') : null;
     if (svg && !this.#artwork.has(svg)) {
       this.#artwork.add(svg);
-      markArtwork(svg);
+      if (!inEditor(svg)) markArtwork(svg);
     }
     const style = el.getAttribute('style');
     if (style && COLOR_HINT.test(style)) this.#processStyle(style);
@@ -269,14 +324,15 @@ export class AttributeStyles {
       this.#seen.add(key);
       const body = hintBody(hint, value);
       // :where(): like the hint it replaces, any page CSS rule still wins.
-      if (body) this.#add(`:where(${tag}[${attribute}=${JSON.stringify(value)} i]${OUTSIDE_ART}){${body}}`);
+      const letters = !tag && attribute === 'fill' ? ':not(text,tspan)' : '';
+      if (body) this.#add(`:where(${tag}[${attribute}=${cssString(value)} i]${letters}${OUTSIDE_ART}){${body}}`);
     }
   }
 
   #processStyle(text: string): void {
     let first = true;
     for (const raw of splitDeclarations(text)) {
-      const selector = first ? `[style^=${JSON.stringify(raw)}]` : `[style*=${JSON.stringify(`;${raw}`)}]`;
+      const selector = holding(raw, first);
       first = false;
       if (!raw.trim() || !COLOR_HINT.test(raw) || this.#seen.has(selector)) continue;
       this.#seen.add(selector);

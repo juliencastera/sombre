@@ -102,8 +102,8 @@ async function writeCache(
  */
 export default defineUnlistedScript(async () => {
   const root = document.documentElement;
-  if (!(document instanceof HTMLDocument) || !root) {
-    // SVG/XML documents: the base layer must not flatten them.
+  if (!(root instanceof HTMLHtmlElement)) {
+    // SVG/XML documents (XHTML pages are themed): the base layer must not flatten them.
     root?.setAttribute('data-sombre', 'off');
     return;
   }

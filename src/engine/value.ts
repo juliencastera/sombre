@@ -1,6 +1,6 @@
 import { formatColor, parseColor } from '../shared/color/parse.ts';
 import type { Rgba } from '../shared/color/types.ts';
-import { transformColor, type Role } from './transform.ts';
+import { dynamicColor, transformColor, type Role } from './transform.ts';
 
 export interface RewriteOptions {
   /** Base URL to absolutize `url()` against: our sheet is not served from the original stylesheet's URL. */
@@ -37,6 +37,11 @@ export function roleVariable(role: Role, name: string): string {
  * `rgba(var(--bs-white-rgb), var(--bs-bg-opacity))`) as the whole argument list of rgb()/hsl().
  */
 const CHANNEL_VAR = /^\s*var\(\s*(--[\w-]+)\s*\)\s*(?:([/,])\s*(.+?))?\s*$/s;
+/** Not `rgb(var(--r), var(--g), var(--b))`, one variable per channel. */
+function isChannelVar(inner: string): boolean {
+  const match = CHANNEL_VAR.exec(inner);
+  return match !== null && topLevelComma(match[3] ?? '') < 0;
+}
 /** Channels separated by spaces (Tailwind, shadcn/ui) or commas (Bootstrap): twins keep the separator. */
 const HSL_CHANNELS = /^\s*(-?[\d.]+)(?:deg)?(\s*,\s*|\s+)([\d.]+)%\2([\d.]+)%\s*$/;
 const RGB_CHANNELS = /^\s*([\d.]+)(\s*,\s*|\s+)([\d.]+)\2([\d.]+)\s*$/;
@@ -113,6 +118,10 @@ function topLevelComma(s: string): number {
   return -1;
 }
 
+/** Make every `url()` of a serialized declaration block absolute. */
+export const absolutizeUrls = (css: string, baseUrl: string) =>
+  css.replace(/url\("((?:[^"\\]|\\.)*)"\)/g, (_, inner: string) => absolutizeUrl(`"${inner}"`, baseUrl));
+
 function absolutizeUrl(inner: string, baseUrl: string): string {
   const raw = inner.trim().replace(/^(['"])(.*)\1$/s, '$2');
   if (/^(?:data:|[a-z][a-z0-9+.-]*:|#)/i.test(raw)) return `url(${inner})`;
@@ -179,18 +188,23 @@ function rewrite(s: string, role: Role, options: RewriteOptions): Result {
           } else if (name === 'var') {
             out += rewriteVar(inner, role, options);
             changed = true;
-          } else if (COLOR_FUNCTION.test(name) && CHANNEL_VAR.test(inner) && /^(?:rgba?|hsla?)$/.test(name)) {
+          } else if (COLOR_FUNCTION.test(name) && isChannelVar(inner) && /^(?:rgba?|hsla?)$/.test(name)) {
             // hsl(var(--background) / .5) with `--background: 0 0% 100%` (shadcn/ui, Tailwind themes).
             const [, variable, separator, alpha] = CHANNEL_VAR.exec(inner)!;
             const kind = name.startsWith('rgb') ? 'rgb' : 'hsl';
             out += `${name}(var(${channelVariable(role, kind, variable!)},var(${variable}))${alpha ? `${separator === ',' ? ',' : ' /'} ${alpha}` : ''})`;
             changed = true;
           } else if (COLOR_FUNCTION.test(name)) {
-            const parsed = parseColor(whole) ?? options.resolveColor?.(whole) ?? null;
+            // A color made from the text's follows it, already themed.
+            const follows = /\bcurrentcolor\b/i.test(inner);
+            const parsed = follows ? null : (parseColor(whole) ?? options.resolveColor?.(whole) ?? null);
             const variableAlpha = parsed ? null : withVariableAlpha(name, inner, role);
             if (parsed) out += color(parsed, whole);
             else if (variableAlpha) {
               out += variableAlpha;
+              changed = true;
+            } else if (!follows && inner.includes('var(') && role !== 'invert') {
+              out += dynamicColor(whole, role);
               changed = true;
             } else out += whole;
           } else {

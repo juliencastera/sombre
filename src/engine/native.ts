@@ -132,12 +132,31 @@ export function findNativeMarkers(): NativeMarker[] {
     .map((entry) => entry.marker);
 }
 
-/** Switch a marker on or off. Returns false when its target element does not exist yet. */
+/** What the page had where a marker is applied: the attribute's value, or whether the class was there. */
+const originals = new Map<string, string | null>();
+
+/**
+ * Switch a marker on or off. Off gives the page back what it had (`data-theme="light"`), unless it
+ * changed the attribute itself meanwhile. Returns false when its target element does not exist yet.
+ */
 export function applyMarker(marker: NativeMarker, on: boolean): boolean {
   const el = marker.target === 'body' ? document.body : document.documentElement;
   if (!el) return false;
-  if (marker.kind === 'class') el.classList.toggle(marker.name, on);
-  else if (on) el.setAttribute(marker.name, marker.value);
-  else el.removeAttribute(marker.name);
+  const key = markerKey(marker);
+  const { kind, name, value } = marker;
+  const present = kind === 'class' ? el.classList.contains(name) : el.getAttribute(name) === value;
+  if (on) {
+    if (present) return true;
+    originals.set(key, kind === 'class' ? null : el.getAttribute(name));
+    if (kind === 'class') el.classList.add(name);
+    else el.setAttribute(name, value);
+  } else if (originals.has(key)) {
+    const original = originals.get(key)!;
+    originals.delete(key);
+    if (!present) return true;
+    if (kind === 'class') el.classList.remove(name);
+    else if (original === null) el.removeAttribute(name);
+    else el.setAttribute(name, original);
+  }
   return true;
 }

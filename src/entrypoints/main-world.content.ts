@@ -56,6 +56,17 @@ export default defineContentScript({
     for (const name of ['insertRule', 'deleteRule']) {
       hook(CSSGroupingRule.prototype, name, (rule) => sheetChanged(rule.parentStyleSheet));
     }
+    const disabled = Object.getOwnPropertyDescriptor(StyleSheet.prototype, 'disabled');
+    if (disabled?.set) {
+      const { set } = disabled;
+      Object.defineProperty(StyleSheet.prototype, 'disabled', {
+        ...disabled,
+        set(this: StyleSheet, value: boolean) {
+          set.call(this, value);
+          if (this instanceof CSSStyleSheet) sheetChanged(this);
+        },
+      });
+    }
     hook(Element.prototype, 'attachShadow', (host) => notify(host, 'sombre:shadow'));
 
     for (const proto of [Document.prototype, ShadowRoot.prototype]) {

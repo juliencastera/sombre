@@ -11,26 +11,43 @@ interface Entry {
   epoch: number;
   /** Store generation at generation (see `invalidateAll`). */
   generation: number;
-  /** Mirror of each rule by its source text, kept once the sheet has changed (CSS-in-JS adds rules one by one). */
-  parts: Map<string, string> | null;
+  media: string;
+  /** Mirror of each rule, kept once the sheet has changed (CSS-in-JS adds rules one by one). */
+  parts: Parts | null;
 }
 
 /** Rules whose mirror also depends on something else: an import's loading, the page's elements (computedBackground). */
 const VOLATILE_RULE = /^@import|background[^;]*var\(/;
 
+interface Parts {
+  /** By source text. */
+  known: Map<string, string>;
+  /** By rule object, for rules nothing can be added to: serializing thousands of rules on every change is slow. */
+  simple: Map<CSSRule, string>;
+}
+
+/** Rules whose content scripts edit in place (theme variables), so their text is read again. */
+const EDITED_RULE = /:root|\bhtml\b|\bbody\b/;
+
+const isSimple = (rule: CSSRule) => rule instanceof CSSStyleRule && !rule.cssRules.length && !EDITED_RULE.test(rule.selectorText);
+
 /** Like generateRules, for a sheet that changes again and again: only rules not in `known` are generated. */
-function regenerate(
-  rules: CSSRuleList,
-  options: GenerateOptions,
-  known: Map<string, string> | null,
-): { css: string; parts: Map<string, string> } {
-  const parts = new Map<string, string>();
+function regenerate(rules: CSSRuleList, options: GenerateOptions, previous: Parts | null): { css: string; parts: Parts } {
+  const parts: Parts = { known: new Map(), simple: new Map() };
   let css = '';
   for (const rule of rules) {
+    const same = previous?.simple.get(rule);
+    if (same !== undefined) {
+      css += same;
+      parts.simple.set(rule, same);
+      continue;
+    }
     const source = rule.cssText;
-    const part = known?.get(source) ?? generateRule(rule, options);
+    const part = previous?.known.get(source) ?? generateRule(rule, options);
     css += part;
-    if (!VOLATILE_RULE.test(source)) parts.set(source, part);
+    if (VOLATILE_RULE.test(source)) continue;
+    if (isSimple(rule)) parts.simple.set(rule, part);
+    else parts.known.set(source, part);
   }
   return { css, parts };
 }
@@ -81,7 +98,8 @@ export class MirrorStore {
 
   /** A new Sombre-owned sheet, enabled or disabled like all the others. */
   create(css = ''): CSSStyleSheet {
-    const sheet = new CSSStyleSheet();
+    // Prints keep the page's own colors.
+    const sheet = new CSSStyleSheet({ media: 'screen' });
     if (css) sheet.replaceSync(css);
     sheet.disabled = this.#disabled;
     this.#ours.add(sheet);
@@ -182,15 +200,16 @@ export class MirrorStore {
     }
     const constructed = !source.ownerNode && !source.href;
     const count = rules?.length ?? -1;
+    const media = source.media?.mediaText ?? '';
     const fresh =
       entry &&
       !entry.dirty &&
       entry.count === count &&
+      entry.media === media &&
       entry.generation === this.#generation &&
       (!(constructed || !rules) || entry.epoch === this.#epoch);
     if (fresh) return entry.css ? entry.sheet : null;
 
-    const media = source.media?.mediaText;
     let css = '';
     let parts: Entry['parts'] = null;
     if (rules) {
@@ -206,7 +225,16 @@ export class MirrorStore {
 
     const sheet = entry?.sheet ?? this.create();
     if (entry?.css !== css) this.#write(sheet, entry?.css ?? '', css);
-    this.#entries.set(source, { sheet, css, count, dirty: false, epoch: this.#epoch, generation: this.#generation, parts });
+    this.#entries.set(source, {
+      sheet,
+      css,
+      count,
+      dirty: false,
+      epoch: this.#epoch,
+      generation: this.#generation,
+      media,
+      parts,
+    });
     return css ? sheet : null;
   }
 }
