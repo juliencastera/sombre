@@ -36,7 +36,7 @@ attached. Running the *Release* workflow by hand attaches the zip to an existing
 ## Try it
 
 `npm run build`, then in `chrome://extensions` enable Developer mode and *Load unpacked* `.output/chrome-mv3`.
-Disable Dark Reader first: both use Alt+Shift+D.
+Disable Dark Reader first: both would darken the page.
 
 ## Configuration
 
